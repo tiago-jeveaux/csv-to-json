@@ -1,0 +1,4 @@
+name,age,city,active
+Alice,30,New York,true
+Bob,25,Los Angeles,false
+Charlie,35,"San Francisco, CA",true
