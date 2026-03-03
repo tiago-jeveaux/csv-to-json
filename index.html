@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>CSV to JSON Converter</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; background: #f5f7fa; color: #1a1a1a; padding: 2rem; max-width: 960px; margin: 0 auto; }
+  h1 { font-size: 1.5rem; margin-bottom: 1.5rem; }
+
+  /* Drop zone */
+  #drop-zone {
+    border: 2px dashed #b0b8c4; border-radius: 8px; padding: 3rem 1rem;
+    text-align: center; cursor: pointer; transition: border-color .15s, background .15s;
+    background: #fff; margin-bottom: 1rem;
+  }
+  #drop-zone.hover { border-color: #4a7cff; background: #eef3ff; }
+  #drop-zone p { color: #666; }
+  #file-input { display: none; }
+
+  /* Controls */
+  .controls { display: flex; align-items: center; gap: 1rem; margin-bottom: 1rem; flex-wrap: wrap; }
+  .controls label { display: flex; align-items: center; gap: .4rem; font-size: .9rem; cursor: pointer; }
+  .filename { font-size: .85rem; color: #555; }
+
+  /* Preview table */
+  .table-wrap { overflow-x: auto; margin-bottom: 1.5rem; }
+  table { border-collapse: collapse; width: 100%; font-size: .85rem; background: #fff; border-radius: 6px; overflow: hidden; }
+  th, td { padding: .45rem .7rem; border: 1px solid #e0e4ea; text-align: left; white-space: nowrap; }
+  th { background: #f0f2f5; font-weight: 600; }
+
+  /* JSON output */
+  .output-header { display: flex; align-items: center; gap: .6rem; margin-bottom: .4rem; }
+  .output-header h2 { font-size: 1.1rem; }
+  button { background: #4a7cff; color: #fff; border: none; padding: .4rem .9rem; border-radius: 4px; font-size: .82rem; cursor: pointer; }
+  button:hover { background: #3968e0; }
+  pre { background: #1e1e2e; color: #cdd6f4; padding: 1rem; border-radius: 6px; overflow-x: auto; font-size: .82rem; line-height: 1.5; min-height: 4rem; }
+  /* Syntax colours */
+  .json-key { color: #89b4fa; }
+  .json-string { color: #a6e3a1; }
+  .json-number { color: #fab387; }
+  .json-bool { color: #cba6f7; }
+  .json-null { color: #9399b2; }
+
+  .error-banner {
+    background: #f87171; color: #fff; padding: .7rem 1rem; border-radius: 6px;
+    margin-bottom: 1rem; font-size: .9rem;
+  }
+
+  .hidden { display: none; }
+</style>
+</head>
+<body>
+
+<h1>CSV &rarr; JSON Converter</h1>
+
+<div id="error-banner" class="error-banner hidden"></div>
+
+<div id="drop-zone">
+  <p>Drag &amp; drop a CSV file here, or click to browse</p>
+  <input type="file" id="file-input" accept=".csv,text/csv">
+</div>
+
+<div class="controls">
+  <label><input type="checkbox" id="no-infer"> Keep all values as strings</label>
+  <span class="filename" id="filename"></span>
+</div>
+
+<div id="preview-section" class="hidden">
+  <h2 style="font-size:1.05rem; margin-bottom:.4rem;">CSV Preview</h2>
+  <div class="table-wrap"><table id="preview-table"></table></div>
+</div>
+
+<div id="output-section" class="hidden">
+  <div class="output-header">
+    <h2>JSON Output</h2>
+    <button id="btn-copy">Copy</button>
+    <button id="btn-download">Download .json</button>
+  </div>
+  <pre id="json-output"></pre>
+</div>
+
+<script>
+const dropZone   = document.getElementById('drop-zone');
+const fileInput  = document.getElementById('file-input');
+const noInferBox = document.getElementById('no-infer');
+const filenameEl = document.getElementById('filename');
+const previewSec = document.getElementById('preview-section');
+const previewTbl = document.getElementById('preview-table');
+const outputSec  = document.getElementById('output-section');
+const jsonOutput = document.getElementById('json-output');
+const btnCopy    = document.getElementById('btn-copy');
+const btnDownload= document.getElementById('btn-download');
+
+let currentCSV = '';
+let currentName = 'output.json';
+let rawJSON = '';
+const errorBanner = document.getElementById('error-banner');
+
+function showError(msg) {
+  errorBanner.textContent = msg;
+  errorBanner.classList.remove('hidden');
+}
+function clearError() {
+  errorBanner.classList.add('hidden');
+}
+
+// --- Drag & drop ---
+dropZone.addEventListener('click', () => fileInput.click());
+dropZone.addEventListener('dragover', e => { e.preventDefault(); dropZone.classList.add('hover'); });
+dropZone.addEventListener('dragleave', () => dropZone.classList.remove('hover'));
+dropZone.addEventListener('drop', e => {
+  e.preventDefault();
+  dropZone.classList.remove('hover');
+  const file = e.dataTransfer.files[0];
+  if (file) handleFile(file);
+});
+fileInput.addEventListener('change', () => { if (fileInput.files[0]) handleFile(fileInput.files[0]); });
+
+// --- Toggle re-converts ---
+noInferBox.addEventListener('change', () => { if (currentCSV) convert(); });
+
+function handleFile(file) {
+  currentName = file.name.replace(/\.csv$/i, '') + '.json';
+  filenameEl.textContent = file.name;
+  const reader = new FileReader();
+  reader.onload = () => { currentCSV = reader.result; showPreview(currentCSV); convert(); };
+  reader.readAsText(file);
+}
+
+// --- CSV preview (first 6 rows) ---
+function showPreview(csv) {
+  const lines = csv.trim().split('\n');
+  if (lines.length === 0) return;
+  previewSec.classList.remove('hidden');
+  const rows = lines.slice(0, 7).map(parseCSVLine);
+  let html = '<thead><tr>' + rows[0].map(h => `<th>${esc(h)}</th>`).join('') + '</tr></thead><tbody>';
+  for (let i = 1; i < rows.length; i++) {
+    html += '<tr>' + rows[i].map(c => `<td>${esc(c)}</td>`).join('') + '</tr>';
+  }
+  html += '</tbody>';
+  previewTbl.innerHTML = html;
+}
+
+// Minimal CSV line parser (handles quoted fields)
+function parseCSVLine(line) {
+  const result = []; let cur = ''; let inQuotes = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (inQuotes) {
+      if (ch === '"' && line[i+1] === '"') { cur += '"'; i++; }
+      else if (ch === '"') { inQuotes = false; }
+      else { cur += ch; }
+    } else {
+      if (ch === '"') { inQuotes = true; }
+      else if (ch === ',') { result.push(cur); cur = ''; }
+      else { cur += ch; }
+    }
+  }
+  result.push(cur);
+  return result;
+}
+
+function esc(s) { return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+
+// --- Client-side type inference (mirrors Python infer_type) ---
+function inferType(value) {
+  if (value === '') return null;
+  const lower = value.toLowerCase();
+  if (lower === 'true') return true;
+  if (lower === 'false') return false;
+  if (/^-?\d+$/.test(value)) {
+    const n = Number(value);
+    if (Number.isSafeInteger(n)) return n;
+  }
+  if (/^-?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/.test(value) && value !== '') {
+    const f = Number(value);
+    if (!isNaN(f)) return f;
+  }
+  return value;
+}
+
+// --- Client-side CSV-to-JSON fallback ---
+function clientSideConvert(csv, noInfer) {
+  const lines = csv.trim().split('\n');
+  if (lines.length === 0) return [];
+  const headers = parseCSVLine(lines[0]);
+  const rows = [];
+  for (let i = 1; i < lines.length; i++) {
+    const fields = parseCSVLine(lines[i]);
+    // Skip blank rows (all fields empty)
+    if (fields.every(f => f === '')) continue;
+    const obj = {};
+    for (let j = 0; j < headers.length; j++) {
+      const val = j < fields.length ? fields[j] : '';
+      obj[headers[j]] = noInfer ? val : inferType(val);
+    }
+    rows.push(obj);
+  }
+  return rows;
+}
+
+// --- Convert via server, with client-side fallback ---
+async function convert() {
+  clearError();
+  try {
+    const res = await fetch('/convert', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ csv: currentCSV, noInfer: noInferBox.checked })
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      showError('Server error: ' + (data.error || res.statusText));
+      return;
+    }
+    rawJSON = JSON.stringify(data, null, 2);
+    jsonOutput.innerHTML = highlight(rawJSON);
+    outputSec.classList.remove('hidden');
+  } catch (err) {
+    if (err instanceof TypeError) {
+      // Server unreachable — fall back to client-side parsing
+      try {
+        const data = clientSideConvert(currentCSV, noInferBox.checked);
+        rawJSON = JSON.stringify(data, null, 2);
+        jsonOutput.innerHTML = highlight(rawJSON);
+        outputSec.classList.remove('hidden');
+      } catch (parseErr) {
+        showError('Client-side parsing failed: ' + parseErr.message);
+      }
+    } else {
+      showError('Request failed: ' + err.message);
+    }
+  }
+}
+
+// --- Syntax highlighting ---
+function highlight(json) {
+  return json.replace(/("(?:\\.|[^"\\])*")\s*:/g, '<span class="json-key">$1</span>:')
+             .replace(/:\s*("(?:\\.|[^"\\])*")/g, ': <span class="json-string">$1</span>')
+             .replace(/:\s*(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)/g, ': <span class="json-number">$1</span>')
+             .replace(/:\s*(true|false)/g, ': <span class="json-bool">$1</span>')
+             .replace(/:\s*(null)/g, ': <span class="json-null">$1</span>');
+}
+
+// --- Copy & Download ---
+btnCopy.addEventListener('click', () => {
+  navigator.clipboard.writeText(rawJSON).then(() => {
+    btnCopy.textContent = 'Copied!';
+    setTimeout(() => btnCopy.textContent = 'Copy', 1500);
+  });
+});
+
+btnDownload.addEventListener('click', () => {
+  const blob = new Blob([rawJSON], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = currentName;
+  a.click();
+  URL.revokeObjectURL(a.href);
+});
+</script>
+</body>
+</html>
