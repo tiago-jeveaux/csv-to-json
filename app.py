@@ -14,7 +14,7 @@ from csv_to_json import infer_type
 HOST = "localhost"
 PORT = int(os.environ.get("PORT", 8000))
 INDEX = Path(__file__).parent / "index.html"
-MAX_BODY_BYTES = 10 * 1024 * 1024  # 10 MB
+MAX_BODY_BYTES = 50 * 1024 * 1024  # 50 MB
 
 
 class Handler(SimpleHTTPRequestHandler):

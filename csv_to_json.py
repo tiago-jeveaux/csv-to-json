@@ -9,7 +9,15 @@ from pathlib import Path
 
 
 def infer_type(value):
-    """Infer the Python type of a string value."""
+    """Infer the Python type of a string value.
+
+    Handles None (missing CSV fields) and list values (extra CSV fields)
+    in addition to normal string values.
+    """
+    if value is None:
+        return None
+    if isinstance(value, list):
+        return [infer_type(v) for v in value]
     if value == "":
         return None
     if value.lower() in ("true", "false"):
